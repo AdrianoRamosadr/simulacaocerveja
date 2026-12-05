@@ -68,6 +68,7 @@ export default function App() {
     hasLiveOrientation,
     sensorTiltDeg,
     sensorPitchDrink,
+    sensorSloshAccel,
     requestAccess,
     calibrate,
   } = useTiltSensors({
@@ -217,9 +218,10 @@ export default function App() {
     started &&
     modeConfig.useMotionSensors &&
     typeof window !== 'undefined' &&
-    'DeviceOrientationEvent' in window &&
-    typeof (window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission ===
-      'function' &&
+    (typeof (window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> })?.requestPermission ===
+      'function' ||
+      typeof (window.DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> })?.requestPermission ===
+        'function') &&
     sensorStatus !== 'active';
 
   const hintText =
@@ -270,6 +272,7 @@ export default function App() {
         <BeerCanvas
           targetTiltDeg={effectiveTiltDeg}
           pitchDrink={effectivePitch}
+          sloshAccel={modeConfig.useMotionSensors ? sensorSloshAccel : 0}
           fillLevel={fillLevel}
           rotateGlassVisual={modeConfig.rotateGlassVisual}
           pourTrigger={pourTrigger}

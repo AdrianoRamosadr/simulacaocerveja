@@ -221,15 +221,15 @@ class BeerAudioEngine {
 
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.value = 340;
-      filter.Q.value = 4.2;
+      filter.frequency.value = 300;
+      filter.Q.value = 3.2;
 
       const lfo = ctx.createOscillator();
       lfo.type = 'sine';
-      lfo.frequency.value = 4.5;
+      lfo.frequency.value = 4.2;
 
       const lfoGain = ctx.createGain();
-      lfoGain.gain.value = 180;
+      lfoGain.gain.value = 140;
 
       const masterGain = ctx.createGain();
       masterGain.gain.value = 0;

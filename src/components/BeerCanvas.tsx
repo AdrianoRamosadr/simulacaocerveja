@@ -13,6 +13,7 @@ interface Bubble {
   wobblePhase: number;
   wobbleAmp: number;
   alpha: number;
+  columnAnchor: number | null;
 }
 
 interface CondensationDrop {
@@ -37,6 +38,7 @@ interface LacingPatch {
 export interface BeerCanvasProps {
   targetTiltDeg: number;
   pitchDrink: number;
+  sloshAccel?: number;
   fillLevel: number;
   rotateGlassVisual: boolean;
   pourTrigger: number;
@@ -48,7 +50,13 @@ export interface BeerCanvasProps {
   onCanvasTap?: () => void;
 }
 
-const WAVE_COUNT = 38;
+const WAVE_COUNT = 44;
+
+function shortestAngleDiff(target: number, current: number): number {
+  let diff = ((target - current + 540) % 360) - 180;
+  if (diff < -180) diff += 360;
+  return diff;
+}
 
 function rotatePoint(p: Point, cx: number, cy: number, rad: number): Point {
   const c = Math.cos(rad);
@@ -68,7 +76,6 @@ function buildPintPolygon(cx: number, topY: number, width: number, height: numbe
   const halfBot = width * 0.345;
   const botY = topY + height;
 
-  // Sculpted pint/tulip profile sampled cleanly for exact half-plane clipping
   return [
     { x: cx - halfTop, y: topY },
     { x: cx + halfTop, y: topY },
@@ -124,6 +131,7 @@ function polygonArea(poly: Point[]): number {
 export const BeerCanvas: React.FC<BeerCanvasProps> = ({
   targetTiltDeg,
   pitchDrink,
+  sloshAccel = 0,
   fillLevel,
   rotateGlassVisual,
   pourTrigger,
@@ -139,6 +147,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
   const propsRef = useRef({
     targetTiltDeg,
     pitchDrink,
+    sloshAccel,
     fillLevel,
     rotateGlassVisual,
     onFillChange,
@@ -150,6 +159,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
   propsRef.current = {
     targetTiltDeg,
     pitchDrink,
+    sloshAccel,
     fillLevel,
     rotateGlassVisual,
     onFillChange,
@@ -204,9 +214,9 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
     if (shakeTrigger > 0) {
       const sim = simRef.current;
       sim.shakeEnergy = 1;
-      sim.foamRatio = Math.min(1.4, sim.foamRatio + 0.3);
+      sim.foamRatio = Math.min(1.4, sim.foamRatio + 0.32);
       for (let i = 0; i < WAVE_COUNT; i++) {
-        sim.waveVels[i] += Math.sin(i * 0.7) * 200 + (Math.random() - 0.5) * 90;
+        sim.waveVels[i] += Math.sin(i * 0.7) * 210 + (Math.random() - 0.5) * 90;
       }
     }
   }, [shakeTrigger]);
@@ -216,7 +226,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       const sim = simRef.current;
       sim.clinkFlash = 1;
       for (let i = 0; i < WAVE_COUNT; i++) {
-        sim.waveVels[i] += Math.cos(i * 0.9) * 90;
+        sim.waveVels[i] += Math.cos(i * 0.9) * 95;
       }
     }
   }, [clinkTrigger]);
@@ -231,15 +241,18 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
 
     const initParticles = (w: number, h: number) => {
       if (sim.bubbles.length === 0) {
-        for (let i = 0; i < 210; i++) {
+        const columns = [-0.14, 0.04, 0.19];
+        for (let i = 0; i < 230; i++) {
+          const inStream = i < 75;
           sim.bubbles.push({
             x: Math.random() * w,
             y: Math.random() * h,
-            r: 0.7 + Math.random() * 2.5,
-            speed: 45 + Math.random() * 115,
+            r: inStream ? 0.75 + Math.random() * 1.45 : 0.7 + Math.random() * 2.5,
+            speed: inStream ? 75 + Math.random() * 75 : 42 + Math.random() * 105,
             wobblePhase: Math.random() * Math.PI * 2,
-            wobbleAmp: 4 + Math.random() * 11,
-            alpha: 0.28 + Math.random() * 0.65,
+            wobbleAmp: inStream ? 2 + Math.random() * 4 : 4 + Math.random() * 11,
+            alpha: inStream ? 0.45 + Math.random() * 0.45 : 0.25 + Math.random() * 0.6,
+            columnAnchor: inStream ? columns[i % columns.length] : null,
           });
         }
       }
@@ -282,6 +295,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       const {
         targetTiltDeg: targetDeg,
         pitchDrink: targetPitch,
+        sloshAccel: extSlosh,
         rotateGlassVisual: rotateGlass,
         onFillChange: emitFill,
         onDrinkingFlow: emitFlow,
@@ -299,7 +313,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, W, H);
 
-      // Pouring animation
       if (sim.isPouring) {
         sim.pourAnim += dt * 0.82;
         const p = Math.min(1, sim.pourAnim);
@@ -314,28 +327,28 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         }
       }
 
-      // Smooth damped tilt & backward pitch (zero jerky jumps)
+      // Smooth damped tilt using shortest angular difference (360-degree safe!)
       sim.currentPitch += (targetPitch - sim.currentPitch) * Math.min(1, dt * 8);
 
-      const pitchVisualBoost = sim.currentPitch * (targetDeg >= 0 ? 16 : -16);
+      const pitchVisualBoost = sim.currentPitch * (sim.currentAngleDeg >= 0 ? 12 : -12);
       const effectiveTargetDeg = targetDeg + pitchVisualBoost;
-      const angleDiff = effectiveTargetDeg - sim.currentAngleDeg;
+      const angleDiff = shortestAngleDiff(effectiveTargetDeg, sim.currentAngleDeg);
       const prevVel = sim.angularVel;
-      sim.angularVel += angleDiff * 12 * dt;
-      sim.angularVel *= Math.exp(-7.2 * dt);
+      sim.angularVel += angleDiff * 14 * dt;
+      sim.angularVel *= Math.exp(-7.6 * dt);
       sim.currentAngleDeg += sim.angularVel * dt;
 
       const angularAccel = (sim.angularVel - prevVel) / dt;
       const angleRad = (sim.currentAngleDeg * Math.PI) / 180;
 
-      // Coupled slosh wave dynamics
-      const springK = 125;
-      const spread = 0.22;
-      const damping = 3.4;
+      // Coupled slosh wave dynamics driven by both angular acceleration & lateral hand movement
+      const springK = 135;
+      const spread = 0.25;
+      const damping = 3.2;
 
       for (let i = 0; i < WAVE_COUNT; i++) {
         const normPos = i / (WAVE_COUNT - 1) - 0.5;
-        sim.waveVels[i] += angularAccel * normPos * 0.18 * dt;
+        sim.waveVels[i] += (angularAccel * 0.2 + extSlosh * 12) * normPos * dt;
         const force = -springK * sim.waveOffsets[i];
         sim.waveVels[i] += force * dt;
         sim.waveVels[i] *= Math.exp(-damping * dt);
@@ -346,20 +359,20 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         for (let i = 0; i < WAVE_COUNT; i++) {
           if (i > 0) {
             const dL = spread * (sim.waveOffsets[i] - sim.waveOffsets[i - 1]);
-            sim.waveVels[i - 1] += dL * 42 * dt;
+            sim.waveVels[i - 1] += dL * 44 * dt;
           }
           if (i < WAVE_COUNT - 1) {
             const dR = spread * (sim.waveOffsets[i] - sim.waveOffsets[i + 1]);
-            sim.waveVels[i + 1] += dR * 42 * dt;
+            sim.waveVels[i + 1] += dR * 44 * dt;
           }
         }
       }
 
       for (let i = 0; i < WAVE_COUNT; i++) {
-        sim.waveOffsets[i] = Math.max(-36, Math.min(36, sim.waveOffsets[i]));
+        sim.waveOffsets[i] = Math.max(-34, Math.min(34, sim.waveOffsets[i]));
       }
 
-      // Sculpted pint glass centered prominently (~72-78% of screen height)
+      // Sculpted pint glass centered prominently
       const gHeight = Math.min(H * 0.74, 560);
       const gWidth = Math.min(W * 0.76, gHeight * 0.54);
       const cx = W * 0.5;
@@ -377,7 +390,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       const tx = gy;
       const ty = -gx;
 
-      // When user tips backward toward mouth (currentPitch > 0), liquid visually surges toward the top rim
+      // When user tips backward toward mouth, liquid visibly surges toward the upper rim
       const apparentFill =
         sim.internalFill <= 0.002
           ? 0
@@ -408,40 +421,41 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       }
       const surfaceDepth = (lo + hi) * 0.5;
 
-      // Drinking physics (backward tilt toward mouth OR sideways tilt past rim)
+      // Drinking physics: requires deliberate tilt (> 32 deg sideways reaching rim, or backward mouth tilt)
       const topLeftDepth = depthOf(glassPoly[0]);
       const topRightDepth = depthOf(glassPoly[1]);
-      const tiltAbs = Math.abs(sim.currentAngleDeg);
+      const tiltAbs = Math.abs(((sim.currentAngleDeg + 180) % 360) - 180);
+      const signedAngle = ((sim.currentAngleDeg + 540) % 360) - 180;
 
       let activeRimPoint: Point | null = null;
       let activeRimDepth = Infinity;
-      if (sim.currentAngleDeg > 10) {
+      if (signedAngle > 18) {
         activeRimPoint = glassPoly[1];
         activeRimDepth = topRightDepth;
-      } else if (sim.currentAngleDeg < -10) {
+      } else if (signedAngle < -18) {
         activeRimPoint = glassPoly[0];
         activeRimDepth = topLeftDepth;
       }
 
       let flowRate = 0;
       if (!sim.isPouring && sim.internalFill > 0.002) {
-        if (activeRimPoint && surfaceDepth <= activeRimDepth + 12 && tiltAbs > 12) {
-          const immersion = Math.max(0, (activeRimDepth + 12 - surfaceDepth) / Math.max(105, gHeight * 0.34));
-          const tiltFactor = Math.min(1, (tiltAbs - 12) / 65);
-          flowRate = Math.min(1, Math.max(0.08, immersion * 0.9 + tiltFactor * 0.52));
+        if (activeRimPoint && surfaceDepth <= activeRimDepth + 4 && tiltAbs > 32) {
+          const immersion = Math.max(0, (activeRimDepth + 4 - surfaceDepth) / Math.max(115, gHeight * 0.34));
+          const tiltFactor = Math.min(1, (tiltAbs - 32) / 62);
+          flowRate = Math.min(1, Math.max(0.08, immersion * 0.85 + tiltFactor * 0.58));
         }
-        if (sim.currentPitch > 0.2 && apparentFill >= 0.68) {
-          const pitchFlow = Math.min(1, ((sim.currentPitch - 0.18) / 0.72) * 0.95);
+        if (sim.currentPitch > 0.24 && apparentFill >= 0.68) {
+          const pitchFlow = Math.min(1, ((sim.currentPitch - 0.22) / 0.68) * 0.92);
           flowRate = Math.max(flowRate, pitchFlow);
         }
       }
 
       if (flowRate > 0.01 && sim.internalFill > 0) {
-        const drainAmount = flowRate * 0.24 * dt;
+        const drainAmount = flowRate * 0.22 * dt;
         sim.internalFill = Math.max(0, sim.internalFill - drainAmount);
         sim.foamRatio = Math.max(0.45, sim.foamRatio - flowRate * 0.07 * dt);
-        const rimSide = sim.currentAngleDeg >= 0 ? WAVE_COUNT - 2 : 1;
-        sim.waveVels[rimSide] += (Math.random() - 0.5) * 42 * flowRate;
+        const rimSide = signedAngle >= 0 ? WAVE_COUNT - 3 : 2;
+        sim.waveVels[rimSide] += (Math.random() - 0.5) * 36 * flowRate;
       }
 
       if (sim.internalFill <= 0.002) {
@@ -463,7 +477,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       }
       emitFlow(flowRate);
 
-      // Lacing left on glass walls as beer drains
+      // Lacing on glass walls as level drops
       if (sim.lastFillForLace - sim.internalFill > 0.028 && sim.internalFill > 0.04) {
         sim.lastFillForLace = sim.internalFill;
         if (sim.lacing.length < 36) {
@@ -484,7 +498,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       sim.shakeEnergy = Math.max(0, sim.shakeEnergy - dt * 0.45);
       sim.clinkFlash = Math.max(0, sim.clinkFlash - dt * 2.2);
 
-      // 1. Warm backlit golden glow behind glass (dims smoothly when empty)
+      // 1. Warm backlit golden glow behind glass
       const glowAlpha = 0.06 + sim.internalFill * 0.28;
       const aura = ctx.createRadialGradient(cx, cy, gWidth * 0.08, cx, cy, gHeight * 0.85);
       aura.addColorStop(0, `rgba(245, 174, 24, ${glowAlpha})`);
@@ -493,7 +507,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       ctx.fillStyle = aura;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle bar surface reflection beneath the glass
+      // Bar reflection beneath glass
       const tableY = gTop + gHeight + 12;
       const tableRef = ctx.createRadialGradient(cx, tableY, 4, cx, tableY, gWidth * 0.55);
       tableRef.addColorStop(0, `rgba(245, 180, 40, ${0.08 + sim.internalFill * 0.16})`);
@@ -537,7 +551,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         ctx.restore();
       }
 
-      // Helper to trace smooth Bézier glass shape
       const traceGlassPath = () => {
         ctx.beginPath();
         ctx.moveTo(glassPoly[0].x, glassPoly[0].y);
@@ -564,8 +577,9 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       traceGlassPath();
       ctx.clip();
 
-      const span = Math.hypot(gWidth, gHeight) * 0.95;
-      const deepExt = span * 2.2;
+      // Compute tight surface span across the glass
+      const span = Math.max(gWidth, gHeight) * 0.68;
+      const deepExt = Math.hypot(gWidth, gHeight) * 1.4;
       const surfPoints: Point[] = [];
       for (let i = 0; i < WAVE_COUNT; i++) {
         const frac = i / (WAVE_COUNT - 1);
@@ -606,18 +620,17 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         ctx.fillStyle = liqGrad;
         ctx.fill();
 
-        // Cylindrical glass translucency & core glow
         const cylGrad = ctx.createLinearGradient(gLeft, cy, gLeft + gWidth, cy);
         cylGrad.addColorStop(0, 'rgba(92, 40, 2, 0.72)');
         cylGrad.addColorStop(0.16, 'rgba(0, 0, 0, 0)');
-        cylGrad.addColorStop(0.5, 'rgba(255, 245, 195, 0.22)');
+        cylGrad.addColorStop(0.5, 'rgba(255, 245, 195, 0.24)');
         cylGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0)');
         cylGrad.addColorStop(1, 'rgba(92, 40, 2, 0.72)');
         ctx.fillStyle = cylGrad;
         ctx.fill();
         ctx.restore();
 
-        // 3. Continuous Rising Gas Bubbles
+        // 3. Rising Gas Bubbles + Nucleation Columns
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(surfPoints[0].x, surfPoints[0].y);
@@ -641,17 +654,26 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
           const bDepth = (b.x - cx) * gx + (b.y - cy) * gy;
           const outOfBounds =
             bDepth < surfaceDepth + 4 ||
-            b.x < cx - span ||
-            b.x > cx + span ||
-            b.y < cy - span ||
-            b.y > cy + span;
+            b.x < cx - span * 1.1 ||
+            b.x > cx + span * 1.1 ||
+            b.y < cy - deepExt ||
+            b.y > cy + deepExt;
 
           if (outOfBounds) {
-            const randSpan = (Math.random() - 0.5) * gWidth * 0.78;
-            const bottomDepth = Math.min(maxD - 14, surfaceDepth + 22 + Math.random() * Math.max(24, maxD - surfaceDepth - 30));
-            b.x = cx + gx * bottomDepth + tx * randSpan;
-            b.y = cy + gy * bottomDepth + ty * randSpan;
-            b.r = 0.7 + Math.random() * 2.4;
+            if (b.columnAnchor !== null) {
+              // Respawn tightly at glass bottom nucleation site
+              const anchorX = cx + b.columnAnchor * gWidth * 0.6 + (Math.random() - 0.5) * 4;
+              const anchorY = gTop + gHeight - 24 - Math.random() * 14;
+              const pt = rotateGlass ? rotatePoint({ x: anchorX, y: anchorY }, cx, cy, angleRad) : { x: anchorX, y: anchorY };
+              b.x = pt.x;
+              b.y = pt.y;
+            } else {
+              const randSpan = (Math.random() - 0.5) * gWidth * 0.78;
+              const bottomDepth = Math.min(maxD - 14, surfaceDepth + 22 + Math.random() * Math.max(24, maxD - surfaceDepth - 30));
+              b.x = cx + gx * bottomDepth + tx * randSpan;
+              b.y = cy + gy * bottomDepth + ty * randSpan;
+            }
+            b.r = b.columnAnchor !== null ? 0.75 + Math.random() * 1.35 : 0.7 + Math.random() * 2.3;
           }
 
           ctx.beginPath();
@@ -659,7 +681,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
           ctx.fillStyle = `rgba(255, 250, 224, ${b.alpha})`;
           ctx.fill();
 
-          if (b.r > 1.8) {
+          if (b.r > 1.7) {
             ctx.beginPath();
             ctx.arc(b.x - b.r * 0.3, b.y - b.r * 0.3, b.r * 0.35, 0, Math.PI * 2);
             ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
@@ -668,7 +690,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         }
         ctx.restore();
 
-        // 4. Creamy White Foam Head
+        // 4. Creamy White Foam Head + Bright Liquid-Foam Meniscus
         const baseFoamH =
           gHeight *
           0.11 *
@@ -681,7 +703,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
           const foamTopPts: Point[] = [];
           for (let i = 0; i < surfPoints.length; i++) {
             const p = surfPoints[i];
-            const pillow = Math.sin(i * 0.85 + now * 0.0012) * 3.0 + Math.cos(i * 1.9) * 1.8;
+            const pillow = Math.sin(i * 0.75 + now * 0.0014) * 3.2 + Math.cos(i * 1.65) * 1.8;
             const localH = Math.max(4, baseFoamH + pillow);
             foamTopPts.push({
               x: p.x - gx * localH,
@@ -715,20 +737,25 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
             cy + gy * surfaceDepth
           );
           foamGrad.addColorStop(0, '#FFFFFF');
-          foamGrad.addColorStop(0.65, '#FCF6E6');
+          foamGrad.addColorStop(0.62, '#FCF6E6');
           foamGrad.addColorStop(1, '#ECD4A2');
           ctx.fillStyle = foamGrad;
           ctx.fill();
 
+          // Subtle meniscus rim highlight where beer meets foam
+          ctx.strokeStyle = 'rgba(255, 248, 225, 0.55)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
           ctx.clip();
           ctx.fillStyle = 'rgba(218, 185, 130, 0.16)';
-          for (let i = 0; i < 34; i++) {
-            const idx = Math.floor((i * 7 + 3) % WAVE_COUNT);
+          for (let i = 0; i < 42; i++) {
+            const idx = Math.floor((i * 5 + 2) % WAVE_COUNT);
             const base = surfPoints[idx];
             const depthRatio = ((i * 19) % 100) / 100;
             const fx = base.x - gx * (baseFoamH * depthRatio * 0.85);
             const fy = base.y - gy * (baseFoamH * depthRatio * 0.85);
-            const fr = 1.5 + (i % 4) * 1.1;
+            const fr = 1.4 + (i % 4) * 1.05;
             ctx.beginPath();
             ctx.arc(fx, fy, fr, 0, Math.PI * 2);
             ctx.fill();
@@ -737,7 +764,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         }
       }
 
-      // 5. Empty Glass Animation (residual bottom droplets + sweeping crystal highlight + sliding foam lace)
+      // 5. Empty Glass Animation
       if (sim.wasEmpty) {
         ctx.save();
         if (rotateGlass) {
@@ -746,7 +773,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
           ctx.translate(-cx, -cy);
         }
 
-        // Tiny golden residue puddle at bottom punt
         const puddleAlpha = 0.55 - sim.emptyAnim * 0.15;
         const puddleGrad = ctx.createLinearGradient(0, gTop + gHeight - 28, 0, gTop + gHeight - 10);
         puddleGrad.addColorStop(0, `rgba(244, 174, 24, ${puddleAlpha})`);
@@ -756,7 +782,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         ctx.ellipse(cx, gTop + gHeight - 17, gWidth * 0.24, 4.5, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Diagonal glass sheen sweep when emptied
         if (sim.emptyAnim < 0.95) {
           const sweepX = gLeft - gWidth * 0.4 + sim.emptyAnim * gWidth * 1.8;
           const sheenGrad = ctx.createLinearGradient(sweepX - 35, gTop, sweepX + 35, gTop + gHeight * 0.4);
@@ -842,7 +867,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
 
       ctx.restore(); // End glass interior clip
 
-      // 8. Glass Outline, 3D Rim, Specular Reflections & Exterior Condensation
+      // 8. Glass Outline, Specular Reflections & Exterior Condensation
       ctx.save();
       traceGlassPath();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
@@ -858,7 +883,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
         ctx.translate(-cx, -cy);
       }
 
-      // Frosted cold mist along lower exterior
       const mistGrad = ctx.createLinearGradient(0, gTop + gHeight * 0.3, 0, gTop + gHeight);
       mistGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
       mistGrad.addColorStop(0.55, 'rgba(235, 245, 255, 0.04)');
@@ -866,7 +890,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       ctx.fillStyle = mistGrad;
       ctx.fillRect(gLeft, gTop, gWidth, gHeight);
 
-      // Left vertical glass gleam
       const gleamGrad = ctx.createLinearGradient(gLeft, gTop, gLeft + gWidth * 0.25, gTop);
       gleamGrad.addColorStop(0, 'rgba(255, 255, 255, 0.02)');
       gleamGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.2)');
@@ -874,11 +897,9 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       ctx.fillStyle = gleamGrad;
       ctx.fillRect(gLeft + gWidth * 0.06, gTop, gWidth * 0.17, gHeight);
 
-      // Thin right catchlight
       ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
       ctx.fillRect(gLeft + gWidth * 0.86, gTop, gWidth * 0.035, gHeight);
 
-      // Heavy crystal glass bottom base
       const baseH = 18;
       const baseGrad = ctx.createLinearGradient(0, gTop + gHeight - baseH, 0, gTop + gHeight);
       baseGrad.addColorStop(0, 'rgba(255, 255, 255, 0.04)');
@@ -887,7 +908,6 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       ctx.fillStyle = baseGrad;
       ctx.fillRect(gLeft, gTop + gHeight - baseH, gWidth, baseH);
 
-      // Realistic Exterior Water Condensation Droplets + Sweat Trails
       for (const drop of sim.condensation) {
         if (drop.isDrip) {
           drop.ny += drop.dripSpeed * dt * Math.max(0.25, gy);
@@ -912,19 +932,16 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
           ctx.stroke();
         }
 
-        // Subtle drop shadow under droplet
         ctx.beginPath();
         ctx.arc(dx + 0.5, dy + 0.8, drop.r * 1.05, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(0, 0, 0, ${drop.alpha * 0.35})`;
         ctx.fill();
 
-        // Translucent droplet body
         ctx.beginPath();
         ctx.arc(dx, dy, drop.r, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(255, 255, 255, ${drop.alpha * 0.5})`;
         ctx.fill();
 
-        // Crisp specular pinpoint highlight
         ctx.beginPath();
         ctx.arc(dx - drop.r * 0.3, dy - drop.r * 0.3, drop.r * 0.38, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.92, drop.alpha + 0.32)})`;
@@ -932,7 +949,7 @@ export const BeerCanvas: React.FC<BeerCanvasProps> = ({
       }
       ctx.restore();
 
-      // 3D Elliptical Glass Rim Catchlight
+      // 3D Elliptical Glass Rim
       ctx.save();
       if (rotateGlass) {
         ctx.translate(cx, cy);
