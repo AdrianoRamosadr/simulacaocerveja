@@ -1,0 +1,6 @@
+{
+  "name": "Cerveja Interativa",
+  "description": "Simulador realista de cerveja num copo com física de gravidade, sensores de inclinação, espuma cremosa, bolhas e condensação.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
