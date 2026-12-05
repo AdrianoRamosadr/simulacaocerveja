@@ -69,6 +69,7 @@ export default function App() {
     sensorTiltDeg,
     sensorPitchDrink,
     sensorSloshAccel,
+    sensorVerticalAccel,
     requestAccess,
     calibrate,
   } = useTiltSensors({
@@ -106,11 +107,19 @@ export default function App() {
       updateFromKeys();
     };
 
+    const onBlur = () => {
+      keysDown.clear();
+      setKeyTiltDeg(0);
+      setIsHoldingDrink(false);
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [started, modeConfig.allowKeyboardTilt]);
 
@@ -118,6 +127,7 @@ export default function App() {
     if (prevFillRef.current > 0.02 && fillLevel <= 0.002) {
       beerAudio.updateDrinking(0);
       beerAudio.playFinish();
+      setIsHoldingDrink(false);
     }
     prevFillRef.current = fillLevel;
   }, [fillLevel]);
@@ -132,7 +142,7 @@ export default function App() {
 
   const handleStartExperience = useCallback(async () => {
     beerAudio.unlock();
-    beerAudio.playShakeFizz();
+    beerAudio.playClink();
     setStarted(true);
     if (modeConfig.useMotionSensors) {
       await requestAccess();
@@ -165,12 +175,13 @@ export default function App() {
   ]);
 
   const effectivePitch = useMemo(() => {
-    if (!started) return 0;
+    if (!started || modeConfig.rotateGlassVisual) return 0;
     if (isHoldingDrink) return 0.85;
     if (dragTiltDeg !== null && dragPitch > 0) return dragPitch;
     return modeConfig.useMotionSensors && hasLiveOrientation ? sensorPitchDrink : 0;
   }, [
     started,
+    modeConfig.rotateGlassVisual,
     isHoldingDrink,
     dragTiltDeg,
     dragPitch,
@@ -225,7 +236,9 @@ export default function App() {
     sensorStatus !== 'active';
 
   const hintText =
-    deviceMode === 'phone' && !hasLiveOrientation && !needsSensorPermission
+    deviceMode === 'phone' && sensorStatus === 'denied'
+      ? 'Sensores bloqueados — arraste o copo ou mantenha Beber premido'
+      : deviceMode === 'phone' && !hasLiveOrientation && !needsSensorPermission
       ? 'Arraste o copo ou mantenha Beber premido'
       : modeConfig.hint;
 
@@ -273,6 +286,7 @@ export default function App() {
           targetTiltDeg={effectiveTiltDeg}
           pitchDrink={effectivePitch}
           sloshAccel={modeConfig.useMotionSensors ? sensorSloshAccel : 0}
+          verticalAccel={modeConfig.useMotionSensors ? sensorVerticalAccel : 0}
           fillLevel={fillLevel}
           rotateGlassVisual={modeConfig.rotateGlassVisual}
           pourTrigger={pourTrigger}
